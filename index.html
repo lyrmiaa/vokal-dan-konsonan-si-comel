@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Goyang Pintar - Vokal & Konsonan</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js" crossorigin="anonymous"></script>
+
+    <style>
+        /* Gaya Visual: Penuh Warna & Ceria */
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            font-family: 'Arial Round', 'Comic Sans MS', cursive, sans-serif;
+            background-color: #f0faff; overflow: hidden;
+        }
+
+        /* Kamera sebagai latar belakang besar */
+        #container {
+            position: relative; width: 100vw; height: 100vh;
+        }
+
+        video {
+            width: 100%; height: 100%; object-fit: cover;
+            transform: scaleX(-1); /* Cermin supaya murid senang ikut */
+        }
+
+        /* Lapisan Antaramuka (UI) */
+        #game-ui {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: space-between;
+            z-index: 10; pointer-events: none;
+        }
+
+        /* Kad Huruf yang Terapung */
+        #letter-display {
+            background: rgba(255, 255, 255, 0.9);
+            border: 8px solid #FFD32D;
+            border-radius: 50px;
+            padding: 40px 80px;
+            font-size: 150px;
+            font-weight: bold;
+            color: #2c3e50;
+            margin-top: 50px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            animation: float 3s ease-in-out infinite;
+        }
+
+        /* Penanda Kiri & Kanan */
+        .guide {
+            position: absolute; bottom: 10%;
+            padding: 20px 40px; border-radius: 30px;
+            font-size: 28px; font-weight: bold; color: white;
+            text-shadow: 2px 2px 5px rgba(0,0,0,0.5);
+        }
+        #guide-left { left: 5%; background-color: #FF4757; border-bottom: 8px solid #B33939; }
+        #guide-right { right: 5%; background-color: #2E90FF; border-bottom: 8px solid #2980B9; }
+
+        /* Maklum Balas (Pop-up) */
+        #feedback {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%) scale(0);
+            width: 80%; padding: 40px; border-radius: 50px;
+            text-align: center; color: white; font-weight: bold;
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 20;
+        }
+
+        #feedback.show { transform: translate(-50%, -50%) scale(1); }
+
+        #score-board {
+            background: white; padding: 10px 30px;
+            border-radius: 0 0 30px 30px; font-size: 24px;
+            font-weight: bold; color: #333; pointer-events: auto;
+        }
+
+        @keyframes float {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-20px); }
+        }
+
+        /* Loading Screen */
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #fff; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loader">
+        <h2 style="color: #2E90FF;">Sedang memanggil Robot AI... 🤖</h2>
+        <p>Sila tunggu sebentar ya!</p>
+    </div>
+
+    <div id="container">
+        <video id="webcam" autoplay playsinline></video>
+        
+        <div id="game-ui">
+            <div id="score-board">Markah: 0</div>
+            
+            <div id="letter-display">?</div>
+
+            <div id="feedback">
+                <h2 id="feedback-title"></h2>
+                <p id="feedback-msg"></p>
+            </div>
+
+            <div id="guide-left" class="guide">⬅️ KONSONAN</div>
+            <div id="guide-right" class="guide">VOKAL ➡️</div>
+        </div>
+    </div>
+
+<script type="module">
+    import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js";
+
+    const video = document.getElementById("webcam");
+    const letterDisplay = document.getElementById("letter-display");
+    const feedback = document.getElementById("feedback");
+    const scoreBoard = document.getElementById("score-board");
+    const loader = document.getElementById("loader");
+
+    let faceLandmarker;
+    let score = 0;
+    let currentLetter = "";
+    let canAnswer = false;
+
+    const vokal = ["A", "E", "I", "O", "U"];
+    const konsonan = ["B", "C", "D", "F", "G", "H", "J", "K", "L", "M", "N", "P", "R", "S", "T"];
+    const pujian = ["Teruskan, awak memang pintar!", "Hebat, awak makin mahir!", "Wah, bijaknya awak! ✨"];
+    const motivasi = ["Jangan putus asa, awak boleh buat!", "Cuba lagi, sikit sahaja lagi!", "Teruskan usaha, awak hebat! 💪"];
+
+    // 1. Inisialisasi AI MediaPipe
+    async function initAI() {
+        const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm");
+        faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
+            baseOptions: {
+                modelAssetPath: `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
+            },
+            runningMode: "VIDEO",
+            numFaces: 1
+        });
+        mulaPermainan();
+    }
+
+    // 2. Akses Kamera
+    async function mulaPermainan() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+            video.onloadeddata = () => {
+                loader.style.display = "none";
+                janaHuruf();
+                esanWajah();
+            };
+        } catch (err) {
+            alert("Sila benarkan akses kamera untuk bermain!");
+        }
+    }
+
+    // 3. Jana Huruf Rawak
+    function janaHuruf() {
+        const semua = [...vokal, ...konsonan];
+        currentLetter = semua[Math.floor(Math.random() * semua.length)];
+        letterDisplay.innerText = currentLetter;
+        feedback.className = ""; // Sembunyi feedback
+        canAnswer = true;
+    }
+
+    // 4. Deteksi Pergerakan Kepala
+    async function esanWajah() {
+        if (faceLandmarker && video.readyState >= 2) {
+            const results = faceLandmarker.detectForVideo(video, performance.now());
+            
+            if (results.faceLandmarks && results.faceLandmarks.length > 0 && canAnswer) {
+                const head = results.faceLandmarks[0];
+                const nose = head[1]; // Titik hidung
+                const forehead = head[10]; // Titik dahi
+
+                // Kira kecondongan (tilt)
+                const diff = (nose.x - forehead.x) * 100;
+
+                if (diff > 2) semakJawapan("VOKAL");      // Condong Kanan
+                else if (diff < -2) semakJawapan("KONSONAN"); // Condong Kiri
+            }
+        }
+        requestAnimationFrame(esanWajah);
+    }
+
+    // 5. Logik Jawapan
+    function semakJawapan(pilihan) {
+        canAnswer = false;
+        const jawapanBetul = vokal.includes(currentLetter) ? "VOKAL" : "KONSONAN";
+
+        if (pilihan === jawapanBetul) {
+            score += 10;
+            scoreBoard.innerText = `Markah: ${score}`;
+            tunjukFeedback(true);
+        } else {
+            tunjukFeedback(false);
+        }
+
+        // Tunggu 3 saat sebelum huruf seterusnya
+        setTimeout(janaHuruf, 3000);
+    }
+
+    function tunjukFeedback(isBetul) {
+        const title = document.getElementById("feedback-title");
+        const msg = document.getElementById("feedback-msg");
+
+        if (isBetul) {
+            feedback.style.backgroundColor = "#2ecc71ee";
+            title.innerText = "BETUL! HEBAT! 🌟";
+            msg.innerText = pujian[Math.floor(Math.random() * pujian.length)];
+        } else {
+            feedback.style.backgroundColor = "#e74c3cee";
+            title.innerText = "CUBA LAGI! 😊";
+            msg.innerText = motivasi[Math.floor(Math.random() * motivasi.length)];
+        }
+        feedback.classList.add("show");
+    }
+
+    initAI();
+</script>
+</body>
+</html>
